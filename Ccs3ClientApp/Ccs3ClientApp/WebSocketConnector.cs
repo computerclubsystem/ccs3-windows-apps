@@ -1,11 +1,7 @@
-﻿using System.Diagnostics;
-using System.Diagnostics.Eventing.Reader;
-using System.Net.Security;
+﻿using System.Net.Security;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
-using static System.Windows.Forms.AxHost;
 
 namespace Ccs3ClientApp;
 

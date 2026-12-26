@@ -1,19 +1,12 @@
 using Ccs3ClientApp.Messages;
 using Ccs3ClientApp.Messages.Declarations;
 using Ccs3ClientApp.Messages.LocalClient.Declarations;
-using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.Media;
-using System.Reflection;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Threading.Tasks;
-using System.Web;
-using static System.Windows.Forms.AxHost;
-using static System.Windows.Forms.VisualStyles.VisualStyleElement.Tab;
 
 namespace Ccs3ClientApp;
 

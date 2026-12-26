@@ -627,11 +627,17 @@ public class Worker : BackgroundService {
 
     private void _serverWsConnector_ValidatingRemoteCertificate(object? sender, ValidatingRemoteCertificateArgs e) {
         _logger.LogInformation(
-            "Validating remote server certificate{0}{1}{2}",
+            "Validating remote server certificate{0}{1}{2}{3}{4}{5}{6}{7}{8}{9}",
             Environment.NewLine,
             e.Certificate,
             Environment.NewLine,
-            e.SslPolicyError
+            e.SslPolicyError,
+            Environment.NewLine,
+            "Certificate SHA1 = " + e.SHA1Thumbprint,
+            Environment.NewLine,
+            "Certificate SHA256 = " + e.SHA256Thumbprint,
+            Environment.NewLine,
+            "Comparing with thumbprint " + e.ComparingWithThumbprint
         );
     }
 

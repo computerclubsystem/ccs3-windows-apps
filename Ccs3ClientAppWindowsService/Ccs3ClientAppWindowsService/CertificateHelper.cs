@@ -27,9 +27,34 @@ public class CertificateHelper {
 
     public GetPersonalCertificateIssuedByTrustedRootCAResult GetPersonalCertificateIssuedByTrustedRootCA(string issuerCertThumbprint, string certCNToSearchFor) {
         GetPersonalCertificateIssuedByTrustedRootCAResult result = new();
+        if (string.IsNullOrWhiteSpace(issuerCertThumbprint)) {
+            result.IssuerFound = false;
+            return result;
+        }
+
+        string issuerCertThumbprintTrimmed = issuerCertThumbprint.Trim();
+
+        HashAlgorithmName algorithm = issuerCertThumbprintTrimmed.Length switch {
+            40 => HashAlgorithmName.SHA1,
+            64 => HashAlgorithmName.SHA256,
+            _ => default,
+        };
+
+        if (algorithm == default) {
+            result.IssuerFound = false;
+            return result;
+        }
+
         using X509Store trustedRootStore = new X509Store(StoreName.Root, StoreLocation.LocalMachine, OpenFlags.ReadOnly);
-        string uppedcasedIssuerThumbprint = issuerCertThumbprint.ToUpper();
-        var caCert = trustedRootStore.Certificates.Find(X509FindType.FindByThumbprint, issuerCertThumbprint, false).FirstOrDefault();
+        string uppedcasedIssuerThumbprint = issuerCertThumbprintTrimmed.ToUpper();
+        //var caCert = trustedRootStore.Certificates.Find(X509FindType.FindByThumbprint, issuerCertThumbprint, false).FirstOrDefault();
+        var caCert = trustedRootStore.Certificates.FirstOrDefault(cert => 
+          string.Equals(
+            cert.GetCertHashString(algorithm),
+            uppedcasedIssuerThumbprint,
+            StringComparison.OrdinalIgnoreCase
+          )
+        );
         if (caCert is null) {
             result.IssuerFound = false;
             return result;

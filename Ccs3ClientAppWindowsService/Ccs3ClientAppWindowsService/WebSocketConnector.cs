@@ -160,7 +160,10 @@ public class WebSocketConnector {
             new ValidatingRemoteCertificateArgs {
                 Certificate = certificate,
                 Chain = chain,
-                SslPolicyError = sslPolicyErrors
+                SslPolicyError = sslPolicyErrors,
+                ComparingWithThumbprint = _config.ServerCertificateThumbprint ?? string.Empty,
+                SHA1Thumbprint = certificate.GetCertHashString(HashAlgorithmName.SHA1),
+                SHA256Thumbprint = certificate.GetCertHashString(HashAlgorithmName.SHA256),
             }
         );
         if (string.IsNullOrWhiteSpace(_config.ServerCertificateThumbprint)) {
@@ -204,6 +207,9 @@ public class ValidatingRemoteCertificateArgs : EventArgs {
     public X509Certificate? Certificate { get; set; }
     public X509Chain? Chain { get; set; }
     public SslPolicyErrors SslPolicyError { get; set; }
+    public string SHA1Thumbprint { get; set; }
+    public string SHA256Thumbprint { get; set; }
+    public string ComparingWithThumbprint { get; set; }
 }
 
 public class DataReceivedEventArgs : EventArgs {
