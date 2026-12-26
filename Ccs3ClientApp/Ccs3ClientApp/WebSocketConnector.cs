@@ -2,6 +2,7 @@
 using System.Diagnostics.Eventing.Reader;
 using System.Net.Security;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using static System.Windows.Forms.AxHost;
@@ -138,7 +139,7 @@ public class WebSocketConnector {
     }
 
     private bool ValidateRemoteCertificate(object sender, X509Certificate? certificate, X509Chain? chain, SslPolicyErrors sslPolicyErrors) {
-        if (_config.TrustAllServerCertificates == true) {
+        if (certificate is null || _config.TrustAllServerCertificates is true) {
             return true;
         }
         ValidatingRemoteCertificate?.Invoke(
@@ -149,8 +150,21 @@ public class WebSocketConnector {
                 SslPolicyError = sslPolicyErrors
             }
         );
-        string serverCertificateHash = certificate!.GetCertHashString();
-        bool thumbprintsAreSame = string.Equals(serverCertificateHash, _config.ServerCertificateThumbprint, StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(_config.ServerCertificateThumbprint)) {
+            return false;
+        }
+        string trimmedConfigThumbprint = _config.ServerCertificateThumbprint.Trim();
+        HashAlgorithmName algorithm = trimmedConfigThumbprint.Length switch {
+            40 => HashAlgorithmName.SHA1,
+            64 => HashAlgorithmName.SHA256,
+            _ => default,
+        };
+        if (algorithm == default) {
+            return false;
+        }
+
+        string serverCertificateHash = certificate.GetCertHashString(algorithm);
+        bool thumbprintsAreSame = string.Equals(serverCertificateHash, trimmedConfigThumbprint, StringComparison.OrdinalIgnoreCase);
         return thumbprintsAreSame;
     }
 
