@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+﻿using Microsoft.Win32;
+using System.Diagnostics;
 using System.IO.Compression;
 using System.ServiceProcess;
 
@@ -8,8 +9,9 @@ internal class Program {
     private static readonly string _ccs3ClientAppBootstrapWindowsServiceExecutableFileName = "Ccs3ClientAppBootstrapWindowsService.exe";
     private static readonly string _ccs3ClientAppBootstrapWindowsServiceName = "Ccs3ClientAppBootstrapWindowsService";
     private static readonly string _ccs3ClientAppWindowsServiceName = "Ccs3ClientAppWindowsService";
+    private static CommandLineParams cmdParams;
 
-    static int Main(string[] args) {
+    static async Task<int> Main(string[] args) {
         if (!Environment.IsPrivilegedProcess) {
             ShowNotPrivilegedNotice();
         }
@@ -19,33 +21,82 @@ internal class Program {
             return 0;
         }
 
-        CommandLineParams cmdParams = ParseCommandLine(args);
+        cmdParams = ParseCommandLine(args);
         if (cmdParams.UnknownParameters is not null) {
             string unknownParameterNames = string.Join(" ; ", cmdParams.UnknownParameters);
             Console.WriteLine("Error: Unknown parameters: {0}", unknownParameterNames);
             return (int)ExitCode.UnknownParameterFound;
         }
         SetDefaultCommandLineParamValues(cmdParams);
+
+        if (!cmdParams.Uninstall) {
+            return await Install();
+        } else {
+            int uninstallExitCode = await Uninstall();
+            Console.WriteLine("Uninstalled");
+            return uninstallExitCode;
+        }
+    }
+
+    private static async Task<int> Uninstall() {
+        Console.WriteLine("Stopping CCS3 services...");
+        StopClientAppServices();
+
+        Console.WriteLine("Unregistering CCS3 services...");
+        ExecutionResult unregisterBootstrapServiceResult = UnregisterService(_ccs3ClientAppBootstrapWindowsServiceName);
+        ExecutionResult unregisterClientAppServiceResult = UnregisterService(_ccs3ClientAppWindowsServiceName);
+
+        Console.WriteLine("Removing environment variables...");
+        Environment.SetEnvironmentVariable(Ccs3EnvironmentVariableNames.CCS3_STATIC_FILES_SERVICE_BASE_URL, null, EnvironmentVariableTarget.Machine);
+        Environment.SetEnvironmentVariable(Ccs3EnvironmentVariableNames.CCS3_PC_CONNECTOR_SERVICE_BASE_URL, null, EnvironmentVariableTarget.Machine);
+        Environment.SetEnvironmentVariable(Ccs3EnvironmentVariableNames.CCS3_CLIENT_APP_WINDOWS_SERVICE_LOCAL_BASE_URL, null, EnvironmentVariableTarget.Machine);
+        Environment.SetEnvironmentVariable(Ccs3EnvironmentVariableNames.CCS3_CERTIFICATE_AUTHORITY_ISSUER_CERTIFICATE_THUMBPRINT, null, EnvironmentVariableTarget.Machine);
+        Environment.SetEnvironmentVariable(Ccs3EnvironmentVariableNames.CCS3_PC_CONNECTOR_SERVICE_CERTIFICATE_THUMBPRINT, null, EnvironmentVariableTarget.Machine);
+
+        Console.WriteLine("Restoring Windows Task Manager...");
+        using var localMachineRegKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Default);
+        using var taskMgrKey = localMachineRegKey.CreateSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe", RegistryKeyPermissionCheck.ReadWriteSubTree, RegistryOptions.None);
+        taskMgrKey.SetValue("Debugger", string.Empty);
+
+        return (int)ExitCode.Success;
+    }
+
+    private static async Task<int> Install() {
         List<ExecutionResultWithName> exResults = new();
 
-        ExecutionResult stopClientAppServicesResult = StopClientAppServices();
-        exResults.Add(new ExecutionResultWithName { Name = "StopClientAppServices", ExecutionResult = stopClientAppServicesResult });
+        if (cmdParams.SkipServices) {
+            Console.WriteLine("Skipping stopping services as requested by command line parameter --skip-services");
+        } else {
+            ExecutionResult stopClientAppServicesResult = StopClientAppServices();
+            exResults.Add(new ExecutionResultWithName { Name = "StopClientAppServices", ExecutionResult = stopClientAppServicesResult });
+        }
 
-        string targetFolder = GetTargetFolder(cmdParams.InstallFolder);
+        string targetFolder = GetTargetBootstrapServiceFolder(cmdParams.InstallFolder);
         CreateTargetFolder(targetFolder);
 
-        ExtractContent(cmdParams.ContentFilePath, targetFolder);
+        await ExtractBootstrapServiceZipAsync(cmdParams.ContentFilePath, targetFolder, cmdParams.StaticFilesServiceBaseUrl);
 
-        ExecutionResult unregisterServiceResult = UnregisterService(_ccs3ClientAppBootstrapWindowsServiceName);
-        exResults.Add(new ExecutionResultWithName { Name = $"UnregisterService {_ccs3ClientAppBootstrapWindowsServiceName}", ExecutionResult = unregisterServiceResult });
+        if (cmdParams.SkipServices) {
+            Console.WriteLine("Skipping service unregistration as requested by command line parameter --skip-services");
+        } else {
+            ExecutionResult unregisterServiceResult = UnregisterService(_ccs3ClientAppBootstrapWindowsServiceName);
+            exResults.Add(new ExecutionResultWithName { Name = $"UnregisterService {_ccs3ClientAppBootstrapWindowsServiceName}", ExecutionResult = unregisterServiceResult });
+        }
 
-        string fullBootstrapServiceExecutableFilePath = Path.Combine(targetFolder, _ccs3ClientAppBootstrapWindowsServiceExecutableFileName);
-        ExecutionResult registerBootstrapAsServiceResult = RegisterBootstrapExecutableAsService(fullBootstrapServiceExecutableFilePath);
-        exResults.Add(new ExecutionResultWithName { Name = "RegisterBootstrapExecutableAsService", ExecutionResult = registerBootstrapAsServiceResult });
+        if (cmdParams.SkipServices) {
+            Console.WriteLine("Skipping service registration as requested by command line parameter --skip-services");
+        } else {
+            string fullBootstrapServiceExecutableFilePath = Path.Combine(targetFolder, _ccs3ClientAppBootstrapWindowsServiceExecutableFileName);
+            ExecutionResult registerBootstrapAsServiceResult = RegisterBootstrapExecutableAsService(fullBootstrapServiceExecutableFilePath);
+            exResults.Add(new ExecutionResultWithName { Name = "RegisterBootstrapExecutableAsService", ExecutionResult = registerBootstrapAsServiceResult });
+        }
 
-
-        ExecutionResult configureRestartsResult = ConfigureBootstrapServiceRestartsOnFailure();
-        exResults.Add(new ExecutionResultWithName { Name = "ConfigureBootstrapServiceRestartsOnFailure", ExecutionResult = configureRestartsResult });
+        if (cmdParams.SkipServices) {
+            Console.WriteLine("Skipping service restart configuration as requested by command line parameter --skip-services");
+        } else {
+            ExecutionResult configureRestartsResult = ConfigureBootstrapServiceRestartsOnFailure();
+            exResults.Add(new ExecutionResultWithName { Name = "ConfigureBootstrapServiceRestartsOnFailure", ExecutionResult = configureRestartsResult });
+        }
 
         SetEnvironmentVariables(
             cmdParams.StaticFilesServiceBaseUrl,
@@ -102,7 +153,7 @@ internal class Program {
         }
     }
 
-    private static string GetTargetFolder(string? preferredFolder) {
+    private static string GetTargetBootstrapServiceFolder(string? preferredFolder) {
         if (!string.IsNullOrWhiteSpace(preferredFolder)) {
             return preferredFolder;
         }
@@ -115,8 +166,32 @@ internal class Program {
         Directory.CreateDirectory(targetFolder);
     }
 
-    private static void ExtractContent(string zipFilePath, string targetFolder) {
+    private static async Task ExtractBootstrapServiceZipAsync(string zipFilePath, string targetFolder, string staticFilesServiceBaseUrl) {
         Console.WriteLine("Extracting content of '{0}' to target folder '{1}'", zipFilePath, targetFolder);
+        if (!File.Exists(zipFilePath)) {
+            Console.WriteLine("File '{0}' does not exist. Will try to download it from static files service.", zipFilePath);
+            var url = staticFilesServiceBaseUrl + "/" + Path.GetFileName(zipFilePath);
+            Console.WriteLine("Trying to download from '{0}' to '{1}'", url, zipFilePath);
+            try {
+                int lastReportedPercentage = 0;
+                IProgress<double> progress = new Progress<double>(percentage => {
+                    int currentPercentage = (int)percentage;
+                    int step = 1;
+                    if (currentPercentage >= lastReportedPercentage + step) {
+                        lastReportedPercentage = (currentPercentage / step) * step;
+                        Console.Write("{0}%", lastReportedPercentage);
+                    } else {
+                        Console.Write(".");
+                    }
+                });
+                Console.WriteLine("Donwload progress:");
+                await new HttpDownloader().DownloadWithProgress(url, zipFilePath, progress, CancellationToken.None);
+                Console.WriteLine();
+                Console.WriteLine("Download from {0} completed", url);
+            } catch (Exception ex) {
+                Console.WriteLine("Error while downloading content from '{0}' to '{1}'. Will try local file. Error: {2}", url, zipFilePath, ex.Message);
+            }
+        }
         ZipFile.ExtractToDirectory(zipFilePath, targetFolder, true);
     }
 
@@ -272,6 +347,12 @@ internal class Program {
                     cmdParams.InstallFolder = args[i + 1];
                     i++;
                     break;
+                case "--skip-services":
+                    cmdParams.SkipServices = true;
+                    break;
+                case "--uninstall":
+                    cmdParams.Uninstall = true;
+                    break;
                 default:
                     unknownParams.Add(args[i]);
                     break;
@@ -293,7 +374,7 @@ internal class Program {
         Console.WriteLine();
         Console.WriteLine("----------------------------------------------------");
         Console.WriteLine();
-        Console.WriteLine("A file named Ccs3ClientAppBootstrapWindowsService.zip containing the bootstrap service files must exist in current folder.");
+        Console.WriteLine("A file named Ccs3ClientAppBootstrapWindowsService.zip containing the bootstrap service files must exist in current folder or must be available on the static files service.");
         Console.WriteLine();
         Console.WriteLine("Usage:");
         Console.WriteLine();
@@ -303,8 +384,10 @@ internal class Program {
         Console.WriteLine("- Optional parameter --pc-connector-service-base-url specifies the URL of the PC-Connector. It is used by the client application service to connect the computer to the CCS3 system. The provided value will be created as system environment variable named {0}", Ccs3EnvironmentVariableNames.CCS3_PC_CONNECTOR_SERVICE_BASE_URL);
         Console.WriteLine("- Optional parameter --client-app-windows-service-local-base-url specifies the URL on which the client app service will listen for connections from the client app. This should point to https://localhost:30000. It is used by the client application to connect to the client application Windows service. The provided value will be created as system environment variable named {0}. A trusted certificate with the provided host name or IP address as CN must exist in the certificate storage to avoid certificate errors in the client browser that shows session information to the customer. It is recommended to use either https://localhost:<port> or https://127.0.0.1:<port> to avoid exposing client app Windows service to other machines in the network", Ccs3EnvironmentVariableNames.CCS3_CLIENT_APP_WINDOWS_SERVICE_LOCAL_BASE_URL);
         Console.WriteLine("- Optional parameter --certificate-authority-issuer-certificate-thumbprint specifies the thumbprint of the CA certificate that issued other certificates. You can see the thumbprint by opening Certificate Manager - Local Computer - Truster Root Certificate Authorities - find the CCS3 Certificate Authority certificate - double-click - go to Details and click on Thumbprint. The provided value will be created as system environment variable named {0}", Ccs3EnvironmentVariableNames.CCS3_CERTIFICATE_AUTHORITY_ISSUER_CERTIFICATE_THUMBPRINT);
-        Console.WriteLine("- Optional parameter --pc-connector-service-certificate-thumbprint specified the thumbprint of the PC Connector service certificate");
-        
+        Console.WriteLine("- Optional parameter --pc-connector-service-certificate-thumbprint specifies the thumbprint of the PC Connector service certificate");
+        Console.WriteLine("- Optional parameter --skip-services specifies that Windows services registration must be skipped");
+        Console.WriteLine("- Optional parameter --uninstall will unregister CCS3 services and will remove environment variables. It will not delete the files - they must be deleted manually");
+
         Console.WriteLine();
         Console.WriteLine("Samples:");
         Console.WriteLine("- Installs only the CCS3 Client App Bootstrap Windows Service - use it only if you already have all the environment variables set or if they will be set manually:");
@@ -316,6 +399,9 @@ internal class Program {
         Console.WriteLine("- Installs the CCS3 Client App Bootstrap Windows Service and also sets the environment variables using host names:");
         Console.WriteLine("Ccs3ClientAppBootstrapWindowsServiceInstaller.exe --static-files-service-base-url https://ccs3-server-pc:65500 --pc-connector-service-base-url wss://ccs3-server-pc:65501 --client-app-windows-service-local-base-url https://localhost:30000 --certificate-authority-issuer-certificate-thumbprint 79e03156810b9e15faf79e16497e25e39a7e7095 --pc-connector-service-certificate-thumbprint F5848FD93B1CC629CF56FEBAB21DBD4A03C73ECF");
         Console.WriteLine();
+        Console.WriteLine("- Uninstalls without deleting the files and directories:");
+        Console.WriteLine("Ccs3ClientAppBootstrapWindowsServiceInstaller.exe --uninstall");
+
         Console.WriteLine("----------------------------------------------------");
         Console.WriteLine();
     }
@@ -329,6 +415,8 @@ internal class Program {
         public string? PcConnectorServiceCertificateThumbprint { get; set; }
         public string? InstallFolder { get; set; }
         public string[] UnknownParameters { get; set; }
+        public bool SkipServices { get; set; }
+        public bool Uninstall { get; set; }
     }
 
     private static class Ccs3EnvironmentVariableNames {
