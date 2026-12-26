@@ -5,3 +5,4 @@ bin
 obj
 /DeviceTimerSimulator/DeviceTimerSimulator/Properties/launchSettings.json
 /Ccs3ClientAppBootstrapWindowsServiceInstaller/Ccs3ClientAppBootstrapWindowsServiceInstaller/Properties/launchSettings.json
+/Ccs3ClientAppWindowsService/Ccs3ClientAppWindowsService/Ccs3ClientAppWindowsService.csproj.user
